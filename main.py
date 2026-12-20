@@ -10,6 +10,12 @@ Exactness: parity is decided from the last decimal digit, so odd
 integers (however large) are never parsed; even integers are parsed
 with Python's arbitrary-precision ``int`` and squared exactly.
 No floating point is used anywhere.
+
+Repeated tokens are memoised (token -> square, or 0 for odd tokens)
+in a bounded cache: inputs built from a small set of values repeated
+hundreds of thousands of times then cost one dict lookup per token
+instead of a fresh parse-and-square, while the bound keeps memory
+flat on inputs where every token is distinct.
 """
 
 import os
@@ -26,17 +32,33 @@ def solve(data: bytes) -> int:
         pass
 
     total = 0
+    # Bounded memo: token -> square (0 for odd tokens). 8192 entries
+    # comfortably covers repeat-heavy inputs (few distinct values,
+    # many occurrences) while capping memory when tokens are all
+    # distinct; past the cap we simply stop adding new entries and
+    # fall back to computing each square directly.
+    cache: dict[bytes, int] = {}
+    cache_get = cache.get
     # bytes.split() with no separator splits on runs of ASCII whitespace
     # and drops empties, so empty / whitespace-only input yields no
     # tokens and the answer 0. It is implemented in C and handles a
     # 5 MB line with 500,000 tokens easily.
     for token in data.split():
-        # Last byte is the last decimal digit; ASCII '0' is 48 (even),
-        # so the digit is even iff the byte is even. This also covers
-        # negative numbers ('-2' ends in '2') and zero.
-        if not token[-1] & 1:
-            n = int(token)
-            total += n * n
+        square = cache_get(token)
+        if square is None:
+            # Last byte is the last decimal digit; ASCII '0' is 48
+            # (even), so the digit is even iff the byte is even. This
+            # also covers negative numbers ('-2' ends in '2') and zero.
+            if token[-1] & 1:
+                square = 0
+            else:
+                n = int(token)
+                square = n * n
+            if len(cache) < 8192:
+                cache[token] = square
+        # Skip the big-int addition entirely for odd tokens / zeros.
+        if square:
+            total += square
     return total
 
 
